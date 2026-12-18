@@ -8,6 +8,7 @@
  *    Linux (v2.4.x).
  * AUTHOR(S):
  *    Nick Patavalis (npat@efault.net)
+ *    Marjolein Verkouter (verkouter@jive.eu) - keep it alive
  * NOTES:
  *    - A few ppgplot functions have not been interfaced yet.
  *    - The pythonic calling conventions of some functions are *not*
@@ -20,11 +21,14 @@
 
 #include <cpgplot.h>
 
-#ifndef USE_NUMPY 
-#include <arrayobject.h>
-#else
-#include <numpy/arrayobject.h>
+/* It's 2025, we only support numpy anymore */
+/* Target NumPy 1.19 API for maximum compatibility while avoiding deprecated APIs */
+#ifndef NPY_TARGET_VERSION
+    #define NPY_TARGET_VERSION NPY_1_19_API_VERSION
 #endif
+#define NPY_NO_DEPRECATED_API NPY_TARGET_VERSION
+#include <numpy/ndarrayobject.h>
+#include <numpy/ndarraytypes.h>
 
 /************************************************************************/
 
@@ -66,6 +70,8 @@ static PyObject *PpgIOErr;
 static PyObject *PpgTYPEErr;
 static PyObject *PpgMEMErr;
 
+float xcurs=0.0, ycurs=0.0;
+
 /**************************************************************************/
 /*                          support functions                             */
 /**************************************************************************/
@@ -73,161 +79,134 @@ static PyObject *PpgMEMErr;
 static PyObject *
 tofloatvector (PyObject *o, float **v, int *vsz)
 {
-    PyArrayObject *a1, *af1, *af2;
-    int ownedaf1=0;
+    /* Set up for transforming to array of floats */
+    int const     requirements = NPY_ARRAY_FORCECAST|NPY_ARRAY_C_CONTIGUOUS|NPY_ARRAY_ALIGNED;
+    npy_intp      dims;
+    PyArray_Descr *descr = PyArray_DescrFromType(NPY_FLOAT); 
+    PyArrayObject *af=NULL;
 
-    /* Check if args are arrays. */
+    /* Check if arg is array */
     if (!PyArray_Check(o)) {
-		PyErr_SetString(PpgTYPEErr,"object is not an array");
-		return(NULL);
-    }
-    a1 = (PyArrayObject *)o;
-    /* Check if args are vectors. */
-    if (a1->nd != 1) {
-		PyErr_SetString(PpgTYPEErr,"object is not a vector");
-		return(NULL);
-    }
-    
-#ifdef DEBUG_TOARRAY
-    fprintf(stderr,"(tofloatvector): array type = %d\n",a1->descr->type_num);
-#endif
+        /* Nope, but maybe it can be converted to an array  - note, 1D only! */
+        if( (af=(PyArrayObject*)PyArray_FromAny(o, descr, 1 /*min_depth*/, 1/*max_depth*/, requirements, NULL/*context*/))==NULL ) {
+            PyErr_SetString(PpgTYPEErr,"cannot cast input to vector of floats");
+            return NULL;
+        }
+    } else {
+        /* Yes, already an array, check dims and try to convert */
+        PyArrayObject *a1 = (PyArrayObject *)o;
 
-    switch (a1->descr->type_num) {
-    case PyArray_FLOAT:
-		af1 = a1;
-		break;
-    case PyArray_CHAR:
-#ifndef USE_NUMARRAY 
-    case PyArray_UBYTE: 
-#endif
-#ifndef USE_NUMPY 
-    case PyArray_SBYTE:
-#endif
-    case PyArray_SHORT:
-    case PyArray_INT:
-#ifndef USE_NUMARRAY
-    case PyArray_LONG:
-#endif
-    case PyArray_DOUBLE:
-		if (!(af1 = (PyArrayObject *)PyArray_Cast(a1,PyArray_FLOAT))) {
-			PyErr_SetString(PpgTYPEErr,"cannot cast vector to floats");
-			return(NULL);
-		}
-		ownedaf1 = 1;
-		break;
-    default:
-		PyErr_SetString(PpgTYPEErr,"cannot cast vector to floats");
-		return(NULL);
-		break;
-    }
-    
-#ifdef DEBUG_TOARRAY
-    fprintf(stderr,"(tofloatvector): array type = %d\n",a1->descr->type_num);
-#endif
-    
-    af2 = af1;
-    if (PyArray_As1D((PyObject **)&af2, (char **)v, vsz,
-					 PyArray_FLOAT) == -1) {
-		af2 = NULL;
-    }
-    
-    if (ownedaf1) { Py_DECREF(af1); }
+        /* Check if args are vectors. */
+        if( PyArray_NDIM(a1)!=1) {
+            PyErr_SetString(PpgTYPEErr, "object is not a vector");
+            return NULL;
+        }
 
-    return((PyObject *)af2);
+        /* Get a FLOAT array out of the current array */
+        if( (af=(PyArrayObject*)PyArray_FromArray(a1, descr, requirements))==NULL ) {
+            PyErr_SetString(PpgTYPEErr, "cannot cast vector to floats");
+            return NULL;
+        }
+    }
+
+    /* af1 now points at a new array object.
+     * Ask the library to transform it into a C-Array */
+    if( PyArray_AsCArray((PyObject **)&af, (void *)v, &dims, 1, descr) == -1) {
+        PyErr_SetString(PpgTYPEErr, "cannot cast array to C-array of floats");
+        return NULL;
+    }
+    *vsz = dims;
+    /* Tell the system we have this object and the data descriptor */
+    Py_INCREF(descr);
+    Py_INCREF(af);
+    return (PyObject *)af;
 }
 
 /*************************************************************************/
 
 static PyObject *
-tofloatmat(PyObject *o, float **m, int *nr, int *nc)
+tofloatmat(PyObject *o, float **m, int *nr, int* nc)
 {
-    PyArrayObject *a1, *af1, *af2;
-    int ownedaf1=0;
-    char **tmpdat;
-    
-    /* Check if args are arrays. */
-    if (!PyArray_Check(o)) {
-		PyErr_SetString(PpgTYPEErr,"object is not and array");
-		return(NULL);
-    }
-    a1 = (PyArrayObject *)o;
-    /* Check if args are matrices. */
-    if (a1->nd != 2) {
-		PyErr_SetString(PpgTYPEErr,"object is not a matrix");
-		return(NULL);
-    }
-    
-#ifdef DEBUG_TOARRAY
-    fprintf(stderr,"(tofloatmat): array type = %d\n",a1->descr->type_num);
-#endif
-    
-    switch (a1->descr->type_num) {
-    case PyArray_FLOAT:
-		af1 = a1;
-		break;
-    case PyArray_CHAR: 
-#ifndef USE_NUMARRAY
-    case PyArray_UBYTE: 
-#endif
-#ifndef USE_NUMPY 
-    case PyArray_SBYTE:
-#endif
-    case PyArray_SHORT: 
-    case PyArray_INT: 
-#ifndef USE_NUMARRAY
-    case PyArray_LONG:
-#endif
-    case PyArray_DOUBLE:
-		if (!(af1 = (PyArrayObject *)PyArray_Cast(a1,PyArray_FLOAT))) {
-			PyErr_SetString(PpgTYPEErr,"cannot cast matrix to floats");
-			return(NULL);
-		}
-		ownedaf1 = 1;
-		break;
-    default:
-		PyErr_SetString(PpgTYPEErr,"cannot cast matrix to floats");
-		return(NULL);
-		break;
-    }
-    
-#ifdef DEBUG_TOARRAY
-    fprintf(stderr,"(tofloatmat): array type = %d\n",a1->descr->type_num);
-#endif
-    
-    af2 = af1;
-    if (PyArray_As2D((PyObject **)&af2, (char ***)&tmpdat, nr, nc, 
-					 PyArray_FLOAT) == -1) {
-		af2 = NULL;
-		goto bailout;
-    }
-    
-    /* WARNING: What follows is a little tricky and I dunno if I'm 
-       really allowed to do this. On the other hand it really conserves 
-       time and memory! So this assert statement will make sure that 
-       the program *will* blow in your face if what I'm doing here 
-       turns-out be bogus. */
-    assert((af2->dimensions[1] * af2->descr->elsize) == af2->strides[0]);
-    
-    /* Phew! we 're clear! */
-    *m = (float *)(*tmpdat);
-    /* tmpdat was malloc'ed inside PyArray_As2D. We must free it.
-       Look at the code of PyArray_As2D for details... */
-    free(tmpdat);
+    /* Set up for transforming to array of floats */
+    int const     requirements = NPY_ARRAY_FORCECAST|NPY_ARRAY_C_CONTIGUOUS|NPY_ARRAY_ALIGNED;
+    npy_intp      dims[2];
+    PyArray_Descr *descr = PyArray_DescrFromType(NPY_FLOAT); 
+    PyArrayObject *af=NULL;
 
-bailout:
-    if (ownedaf1) { Py_DECREF(af1); }
-    return((PyObject *)af2);
+    /* Check if arg is array */
+    if (!PyArray_Check(o)) {
+        /* Nope, but maybe it can be converted to an array  - note, 2D only! */
+        if( (af=(PyArrayObject*)PyArray_FromAny(o, descr, 2 /*min_depth*/, 2/*max_depth*/, requirements, NULL/*context*/))==NULL ) {
+            PyErr_SetString(PpgTYPEErr,"cannot cast input to matrix of floats");
+            return NULL;
+        }
+    } else {
+        /* Yes, already an array, check dims and try to convert */
+        PyArrayObject *a1 = (PyArrayObject *)o;
+
+        /* Check if arg is matrix. */
+        if( PyArray_NDIM(a1)!=2) {
+            PyErr_SetString(PpgTYPEErr, "object is not a matrix");
+            return NULL;
+        }
+
+        /* Get a FLOAT array out of the current array */
+        if( (af=(PyArrayObject*)PyArray_FromArray(a1, descr, requirements))==NULL ) {
+            PyErr_SetString(PpgTYPEErr, "cannot cast matrix to floats");
+            return NULL;
+        }
+    }
+
+    /* af1 now points at a new array object.
+     * Ask the library to transform it into a C-Array */
+    if( PyArray_AsCArray((PyObject **)&af, (void *)m, &dims[0], 2, descr) == -1) {
+        PyErr_SetString(PpgTYPEErr, "cannot cast array to C-array of floats");
+        return NULL;
+    }
+    *nr = dims[0];
+    *nc = dims[1];
+    /* Tell the system we have this object and the data type descriptor */
+    Py_INCREF(descr);
+    Py_INCREF(af);
+    return (PyObject *)af;
 }
+
 
 /**************************************************************************/
 
 #ifdef DEBUG_TOARRAY
 
-PYF(tstmat)
+PYF(tstvec)
 {
     PyObject *o=NULL;
     PyArrayObject *af=NULL;
     float *v;
+    int i=0,j=0, n=0;
+    
+    if(!PyArg_ParseTuple(args,"O",&o)) return(NULL);
+    
+    if (!(af =(PyArrayObject *)tofloatvector(o,&v,&n))) goto fail;
+    
+    for (i=0; i<n; i++) {
+        fprintf(stderr, "%f\t",v[i]);
+        if( i>0 && (i%10)==0 )
+    		fprintf(stderr, "\n");
+    }
+    fprintf(stderr, "\n");
+
+    Py_DECREF(af);
+    PYRN;
+
+fail:
+    if (af) Py_DECREF(af);
+    return(NULL);
+}
+
+PYF(tstmat)
+{
+    PyObject *o=NULL;
+    PyArrayObject *af=NULL;
+    float **v;
     int i=0,j=0, nc=0, nr=0;
     
     if(!PyArg_ParseTuple(args,"O",&o)) return(NULL);
@@ -235,9 +214,13 @@ PYF(tstmat)
     if (!(af =(PyArrayObject *)tofloatmat(o,&v,&nr,&nc))) goto fail;
     
     for (i=0; i<nr; i++) {
-		for(j=0; j<nc; j++)
-			fprintf(stderr,"%f\t",v[i*nc+j]);
-		fprintf(stderr,"\n");
+        fprintf(stderr, "ROW[%d]:", i);
+		for(j=0; j<nc; j++) {
+            if( (j%10)==0 )
+                fprintf(stderr, "\n\t");
+			fprintf(stderr, "%f\t",v[i][j]);
+        }
+		fprintf(stderr, "\n");
     }
 
     Py_DECREF(af);
@@ -391,6 +374,19 @@ PYF(pgqvp)
 	if(!PyArg_ParseTuple(args, "i", &units))
 		return NULL;
 	cpgqvp(units, &x1, &x2, &y1, &y2);
+
+	return Py_BuildValue("ffff", x1, x2, y1, y2);
+}
+
+/*
+  pgqwin()
+  return x1, x2, y1, y2
+*/
+PYF(pgqwin)
+{
+	float x1, x2, y1, y2;
+
+	cpgqwin(&x1, &x2, &y1, &y2);
 
 	return Py_BuildValue("ffff", x1, x2, y1, y2);
 }
@@ -1004,22 +1000,21 @@ PYF(pgunsa)
 
 PYF(pgcurs)
 {
-    float x=0.0, y=0.0;
     char ch = '\0';
 
-    if (!PyArg_ParseTuple(args,"|ff:pgcurs",&x, &y))
+    if (!PyArg_ParseTuple(args,"|ff:pgcurs",&xcurs, &ycurs))
 		return(NULL);
 
-    cpgcurs(&x,&y,&ch);
+    cpgcurs(&xcurs,&ycurs,&ch);
 
-    return(Py_BuildValue("ffc",x,y,ch));
+    return(Py_BuildValue("ffc",xcurs,ycurs,ch));
 }
 
 
 PYF(pgband)
 {
     int mode=7, i=0;
-    float xref = 0.0, yref = 0.0, x=0.0, y=0.0;
+    float xref = 0.0, yref = 0.0;
     char ch = '\0';
 
     if (!PyArg_ParseTuple(args,"i|iff:pgband",
@@ -1027,9 +1022,9 @@ PYF(pgband)
 		return(NULL);
 
 
-    cpgband(mode,i,xref,yref,&x,&y,&ch);
+    cpgband(mode,i,xref,yref,&xcurs,&ycurs,&ch);
 
-    return(Py_BuildValue("ffc",x,y,ch));
+    return(Py_BuildValue("ffc",xcurs,ycurs,ch));
 }
 
 PYF(pgqcol)
@@ -1363,6 +1358,19 @@ fail:
     return(NULL);
 }
 
+PYF(pgpt1)
+{
+  float x, y;
+  int symbol=0;
+
+    if (!PyArg_ParseTuple(args,"ffi:pgpt1",&x, &y, &symbol)) 
+		return(NULL);
+    
+    cpgpt1(x,y,symbol);
+
+    PYRN;
+}
+
 PYF(pgpt)
 {
     int xsz, ysz;
@@ -1639,6 +1647,82 @@ fail:
     if (ay) { Py_DECREF(ay); }
     if (ae) { Py_DECREF(ae); }
     return(NULL);
+}
+
+PYF(pgerrx)
+{
+    PyObject *oy=NULL, *ox1=NULL, *ox2=NULL;
+    PyArrayObject *ay=NULL, *ax1=NULL, *ax2=NULL;
+    float *y=NULL, *x1=NULL, *x2=NULL, t=1.0;
+    int szy=0, szx1=0, szx2 =0, n1;
+
+    if (!PyArg_ParseTuple(args,"OOO|f:pgerrx", &ox1, &ox2, &oy, &t))
+        return(NULL);
+
+    if (!(ay = (PyArrayObject *)tofloatvector(oy, &y, &szy))) goto fail;
+    if (!(ax1 = (PyArrayObject *)tofloatvector(ox1, &x1, &szx1))) goto fail;
+    if (!(ax2 = (PyArrayObject *)tofloatvector(ox2, &x2, &szx2))) goto fail;
+
+    /* this is n1 = min(szx, szx1, szx2) */
+    n1=(szy<szx1)?((szy<szx2)?szy:szx2):((szx1<szx2)?szx1:szx2);
+
+    cpgerrx(n1, x1, x2, y, t);
+
+    Py_DECREF(ay);
+    Py_DECREF(ax1);
+    Py_DECREF(ax2);
+    PYRN;
+
+fail:
+    if (ay) { Py_DECREF(ay); }
+    if (ax1) { Py_DECREF(ax1); }
+    if (ax2) { Py_DECREF(ax2); }
+    return(NULL);
+}
+
+
+PYF(pgerry)
+{
+    PyObject *ox=NULL, *oy1=NULL, *oy2=NULL;
+    PyArrayObject *ax=NULL, *ay1=NULL, *ay2=NULL;
+    float *x=NULL, *y1=NULL, *y2=NULL, t=1.0;
+    int szx=0, szy1=0, szy2 =0, n1;
+
+    if (!PyArg_ParseTuple(args,"OOO|f:pgerry", &ox, &oy1, &oy2, &t))
+        return(NULL);
+
+    if (!(ax = (PyArrayObject *)tofloatvector(ox, &x, &szx))) goto fail;
+    if (!(ay1 = (PyArrayObject *)tofloatvector(oy1, &y1, &szy1))) goto fail;
+    if (!(ay2 = (PyArrayObject *)tofloatvector(oy2, &y2, &szy2))) goto fail;
+
+    /* this is n1 = min(szx, szy1, szy2) */
+    n1=(szx<szy1)?((szx<szy2)?szx:szy2):((szy1<szy2)?szy1:szy2);
+
+    cpgerry(n1, x, y1, y2, t);
+
+    Py_DECREF(ax);
+    Py_DECREF(ay1);
+    Py_DECREF(ay2);
+    PYRN;
+
+fail:
+    if (ax) { Py_DECREF(ax); }
+    if (ay1) { Py_DECREF(ay1); }
+    if (ay2) { Py_DECREF(ay2); }
+    return(NULL);
+}
+
+PYF(pgerr1)
+{
+  float x, y, e, t;
+  int dir = 5;
+
+  if (!PyArg_ParseTuple(args,"iffff:pgerr1",&dir, &x, &y, &e, &t)) 
+    return(NULL);
+  
+  cpgerr1(dir,x,y,e,t);
+  
+  PYRN;
 }
 
 PYF(pghist)
@@ -2157,6 +2241,9 @@ static PyMethodDef PpgMethods[] = {
     {"pgenv", pgenv, 1},
     {"pgeras", pgeras, 1},
     {"pgerrb", pgerrb, 1},
+    {"pgerrx", pgerrx, 1},
+    {"pgerry", pgerry, 1},
+    {"pgerr1", pgerr1, 1},
     {"pgetxt", pgetxt, 1},
     {"pggray", pggray, 1},
     {"pggray_s", pggray_s, 1},
@@ -2178,6 +2265,7 @@ static PyMethodDef PpgMethods[] = {
     {"pgpanl", pgpanl, 1},
     {"pgpap", pgpap, 1},
     {"pgpt", pgpt, 1},
+    {"pgpt1", pgpt1, 1},
     {"pgptxt", pgptxt, 1},
     {"pgqah", pgqah, 1},
     {"pgqcf", pgqcf, 1},
@@ -2231,32 +2319,75 @@ static PyMethodDef PpgMethods[] = {
     {"pgqclp", pgqclp, 1},
     {"pgconf", pgconf, 1},
     {"pgqtxt", pgqtxt, 1},
+    {"pgqwin", pgqwin, 1},
 
 /* END ADDED */
-#ifdef DEBUG
+#ifdef DEBUG_TOARRAY
+    {"tstvec", tstvec, 1},
     {"tstmat", tstmat, 1},
 #endif
 
     {NULL,      NULL}        /* Sentinel */
 };
 
+#if PY_MAJOR_VERSION >= 3
+    static struct PyModuleDef ppgplotdef = {
+        PyModuleDef_HEAD_INIT,
+        "_ppgplot",     /* m_name */
+        "PPGPLOT Module",  /* m_doc */
+        -1,                  /* m_size */
+        PpgMethods,    /* m_methods */
+        NULL,                /* m_reload */
+        NULL,                /* m_traverse */
+        NULL,                /* m_clear */
+        NULL,                /* m_free */
+    };
+#endif
+
 /************************************************************************/
 
-void
-init_ppgplot (void)
+
+
+static PyObject *
+moduleinit(void)
 {
     PyObject *m, *d;
+#if PY_MAJOR_VERSION <= 2
     m = Py_InitModule("_ppgplot", PpgMethods);
+#else
+    m = PyModule_Create(&ppgplotdef);
+#endif
     d = PyModule_GetDict(m);
-    import_array();
-    PpgIOErr = PyString_FromString("_ppgplot.ioerror");
+#if PY_MAJOR_VERSION <= 2
+    PpgIOErr   = PyString_FromString("_ppgplot.ioerror");
     PpgTYPEErr = PyString_FromString("_ppgplot.typeerror");
-    PpgMEMErr = PyString_FromString("_ppgplot.memerror");
+    PpgMEMErr  = PyString_FromString("_ppgplot.memerror");
+#else
+    PpgIOErr   = PyErr_NewException("_ppgplot.ioerror", NULL, NULL);
+    PpgTYPEErr = PyErr_NewException("_ppgplot.typeerror", NULL, NULL);
+    PpgMEMErr  = PyErr_NewException("_ppgplot.memerror", NULL, NULL);
+#endif
     PyDict_SetItemString(d, "ioerror", PpgIOErr);
     PyDict_SetItemString(d, "typeerror", PpgTYPEErr);
     PyDict_SetItemString(d, "memerror", PpgMEMErr);
+    return m;
 }
 
+#if PY_MAJOR_VERSION < 3
+    void
+    init_ppgplot(void)
+    {
+        import_array();
+        moduleinit();
+    }
+#else
+    PyMODINIT_FUNC
+    PyInit__ppgplot(void)
+    {
+        import_array();
+        return moduleinit();
+    }
+#endif
 /************************************************************************/
 /* End of _ppgplot.c */
 /************************************************************************/

@@ -2,15 +2,16 @@
 #
 #  pgex1: freely taken after PGDEMO1.F
 #
-import ppgplot, numpy
+import ppgplot
+import numpy as np
 import sys
 
 # create an array 
-xs=numpy.array([1.,2.,3.,4.,5.])
-ys=numpy.array([1.,4.,9.,16.,25.])
+xs=[1.,2.,3.,4.,5.]
+ys=np.array([1.,4.,9.,16.,25.])
 
 # creat another array
-yr = 0.1*numpy.array(range(0,60))
+yr = 0.1*np.array(range(0,60))
 xr = yr*yr
 
 
@@ -20,7 +21,7 @@ if len(sys.argv) > 1: # if we got an argument use the argument as devicename
 else:
 	ppgplot.pgopen('?')
 ppgplot.pgenv(0.,10.,0.,20.,0,1)
-ppgplot.pglab('(x)', '(y)', 'PGPLOT Example 1:  y = x\u2')
+ppgplot.pglab('(x)', '(y)', r'PGPLOT Example 1:  y = x\u2')
 ppgplot.pgpt(xs,ys,9)
 ppgplot.pgline(xr,yr)
 ppgplot.pgclos()
