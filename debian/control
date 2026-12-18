@@ -1,28 +1,27 @@
 Source: ppgplot
-Section: science
+Section: python
 Priority: optional
-Maintainer: SBourke <s.bourke5@gmail.com>
-Build-Depends:
- debhelper (>=9),
- dh-python,
- python-all,
- python-dev,
- python-numpy,
- libx11-dev,
- python-setuptools,
- pgplot5
-Standards-Version: 3.9.7
-Homepage: https://github.com/npat-efault/ppgplot
-X-Python-Version: >= 2.7
+Maintainer: KERN packaging <packaging@kernsuite.info>
+Uploaders: Athanaseus Javas Ramaila <aramaila@sarao.ac.za>
+Build-Depends: debhelper-compat (= 13),
+               dh-python,
+               giza-dev,
+               libx11-dev,
+               pkgconf,
+               pybuild-plugin-pyproject,
+               python3-all-dev,
+               python3-numpy,
+               python3-pkgconfig,
+               python3-setuptools
+Standards-Version: 4.7.2
+Homepage: https://github.com/haavee/ppgplot
+Rules-Requires-Root: no
 
-Package: ppgplot
-Architecture: all
-Depends: ${python:Depends}, ${misc:Depends}, pgplot5, python-numpy
-Description: Pythonic Interface to PGPLOT
- ppgplot is a python module (extension) providing bindings to the 
- PGPLOT graphics library. PGPLOT is a scientific visualization 
- (graphics) library written in Fortran by T. J. Pearson. C bindings
- for PGPLOT are also available. ppgplot makes the library usable by 
- Python programs. It uses the numeric / numarray modules (nowadays 
- replaced by Numpy), to efficiently represent and manipulate vectors
- and matrices.
+Package: python3-ppgplot
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, ${python3:Depends}
+Description: Python bindings for the PGPLOT graphics library
+ ppgplot is a Python extension module providing bindings to the PGPLOT
+ graphics library, using numpy arrays for vectors and matrices.
+ .
+ This build uses giza, the free reimplementation of PGPLOT.

@@ -1,3 +1,13 @@
+ppgplot (1.6.1-1kern1) resolute; urgency=medium
+
+  [ Athanaseus Javas Ramaila ]
+  * New upstream release from the JIVE fork (Python 3, numpy 2).
+  * Build against giza.
+  * Fix 2-D arrays (pggray, pgimag, pgcont) plotting garbage.
+  * Rename the binary package to python3-ppgplot.
+
+ -- KERN packaging <packaging@kernsuite.info>  Fri, 18 Dec 2026 14:24:37 +0200
+
 ppgplot (1.4-1kern1bionic1) bionic; urgency=medium
 
   * Upload to KERN-dev

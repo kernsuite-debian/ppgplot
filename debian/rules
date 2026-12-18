@@ -1,8 +1,10 @@
 #!/usr/bin/make -f
-#export DH_VERBOSE = 1
 
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 export PYBUILD_NAME=ppgplot
 
 %:
-	dh $@  --with python2 --buildsystem=pybuild
+	dh $@ --with python3,numpy3 --buildsystem=pybuild
 
+execute_after_dh_auto_install:
+	find debian/python3-ppgplot -name _ppgplot.c -delete

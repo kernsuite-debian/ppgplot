@@ -1,0 +1,44 @@
+Description: Fix 2-D arrays reading row pointers as data
+ PyArray_AsCArray() with nd=2 returns an array of row pointers, not the
+ float data, so pggray, pgimag, pgcont etc. plotted garbage. The array is
+ already C-contiguous float, so use PyArray_DATA() directly.
+ Regression from 793f9f3 (2025-02-07).
+Author: Athanaseus Javas Ramaila <aramaila@sarao.ac.za>
+Forwarded: no
+Last-Update: 2026-12-18
+---
+Index: ppgplot/src/_ppgplot.c
+===================================================================
+--- ppgplot.orig/src/_ppgplot.c
++++ ppgplot/src/_ppgplot.c
+@@ -129,7 +129,6 @@ tofloatmat(PyObject *o, float **m, int *
+ {
+     /* Set up for transforming to array of floats */
+     int const     requirements = NPY_ARRAY_FORCECAST|NPY_ARRAY_C_CONTIGUOUS|NPY_ARRAY_ALIGNED;
+-    npy_intp      dims[2];
+     PyArray_Descr *descr = PyArray_DescrFromType(NPY_FLOAT); 
+     PyArrayObject *af=NULL;
+ 
+@@ -157,17 +156,11 @@ tofloatmat(PyObject *o, float **m, int *
+         }
+     }
+ 
+-    /* af1 now points at a new array object.
+-     * Ask the library to transform it into a C-Array */
+-    if( PyArray_AsCArray((PyObject **)&af, (void *)m, &dims[0], 2, descr) == -1) {
+-        PyErr_SetString(PpgTYPEErr, "cannot cast array to C-array of floats");
+-        return NULL;
+-    }
+-    *nr = dims[0];
+-    *nc = dims[1];
+-    /* Tell the system we have this object and the data type descriptor */
+-    Py_INCREF(descr);
+-    Py_INCREF(af);
++    /* af is a C-contiguous float array: use its data directly.
++     * (PyArray_AsCArray with nd=2 gives row pointers, not the data.) */
++    *m  = (float *)PyArray_DATA(af);
++    *nr = (int)PyArray_DIM(af, 0);
++    *nc = (int)PyArray_DIM(af, 1);
+     return (PyObject *)af;
+ }
+ 
